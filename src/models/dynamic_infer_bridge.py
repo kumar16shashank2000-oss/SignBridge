@@ -1,0 +1,131 @@
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+# Ensure PyTorch CPU backend is used for Keras 3
+os.environ["KERAS_BACKEND"] = "torch"
+os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
+
+def sample_video_frames(video_path: str, target_len: int = 16, target_size: tuple = (224, 224)):
+    """Sample exactly 16 RGB frames resized to 224x224 from a video file."""
+    import cv2
+    import numpy as np
+
+    resolved_path = str(Path(video_path).resolve())
+    if not os.path.exists(resolved_path):
+        raise FileNotFoundError(f"Video file does not exist: {resolved_path}")
+
+    cap = cv2.VideoCapture(resolved_path)
+    if not cap.isOpened():
+        raise ValueError(f"Could not open video file: {resolved_path}")
+
+    frames = []
+    try:
+        while True:
+            ret, frame = cap.read()
+            if not ret:
+                break
+            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            resized = cv2.resize(frame_rgb, (target_size[1], target_size[0]), interpolation=cv2.INTER_AREA)
+            frames.append(resized)
+    finally:
+        cap.release()
+
+    if not frames:
+        raise ValueError(f"No valid frames extracted from: {resolved_path}")
+
+    total = len(frames)
+    if total >= target_len:
+        indices = np.round(np.linspace(0, total - 1, target_len)).astype(int)
+        sampled = [frames[i] for i in indices]
+    else:
+        sampled = list(frames)
+        while len(sampled) < target_len:
+            sampled.append(frames[-1].copy())
+
+    # Shape: (16, 224, 224, 3), float32 in [0, 255]
+    return np.array(sampled, dtype=np.float32)
+
+
+def run_inference(video_path: str, model_path: str, mapping_path: str):
+    """Run model prediction on a video path and return dictionary result."""
+    import keras
+    import numpy as np
+
+    resolved_model = str(Path(model_path).resolve())
+    resolved_mapping = str(Path(mapping_path).resolve())
+
+    if not os.path.exists(resolved_model):
+        raise FileNotFoundError(f"Model file not found: {resolved_model}")
+    if not os.path.exists(resolved_mapping):
+        raise FileNotFoundError(f"Class mapping not found: {resolved_mapping}")
+
+    with open(resolved_mapping, "r", encoding="utf-8") as f:
+        class_mapping = json.load(f)
+
+    model = keras.models.load_model(resolved_model)
+    input_tensor = sample_video_frames(video_path, target_len=16, target_size=(224, 224))
+    batch_input = np.expand_dims(input_tensor, axis=0)
+
+    preds = model.predict(batch_input, verbose=0)[0]
+    preds = np.asarray(preds)
+
+    top_idx = int(np.argmax(preds))
+    top_label = class_mapping.get(str(top_idx), "Unknown")
+    confidence = float(preds[top_idx])
+
+    order = np.argsort(preds)[::-1][:5]
+    top3 = []
+    for rank_idx in order[:3]:
+        lbl = class_mapping.get(str(rank_idx), "Unknown")
+        top3.append({
+            "sign": lbl,
+            "confidence": float(preds[rank_idx])
+        })
+
+    top5 = []
+    for rank_idx in order[:5]:
+        lbl = class_mapping.get(str(rank_idx), "Unknown")
+        top5.append({
+            "sign": lbl,
+            "confidence": float(preds[rank_idx])
+        })
+
+    return {
+        "success": True,
+        "predicted_sign": top_label,
+        "confidence": confidence,
+        "top3": top3,
+        "top5": top5,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Standalone Dynamic Sign Recognition Bridge")
+    parser.add_argument("--video", required=True, help="Absolute or relative path to video file")
+    parser.add_argument("--model", default="", help="Path to dynamic_model.keras")
+    parser.add_argument("--mapping", default="", help="Path to class_mapping.json")
+
+    args = parser.parse_args()
+
+    project_root = Path(__file__).resolve().parents[2]
+    model_path = args.model if args.model else str(project_root / "models" / "dynamic" / "dynamic_model.keras")
+    mapping_path = args.mapping if args.mapping else str(project_root / "models" / "dynamic" / "class_mapping.json")
+
+    try:
+        result = run_inference(args.video, model_path, mapping_path)
+        print(json.dumps(result))
+        sys.exit(0)
+    except Exception as e:
+        err_res = {
+            "success": False,
+            "error": str(e)
+        }
+        print(json.dumps(err_res))
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
