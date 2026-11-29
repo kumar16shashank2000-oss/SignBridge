@@ -105,7 +105,7 @@ def _show_browser_video(source_path: Path) -> None:
     except Exception as error:
         st.error(f"Could not prepare this video for playback: {error}")
         return
-    st.video(playback_path, format="video/mp4")
+    st.video(playback_path, format="video/mp4", alt="Preview of the selected sign language video")
 
 
 def _dynamic_audio_path(label: str, selected_language: str) -> Path | None:
@@ -230,10 +230,20 @@ st.markdown(
       div[data-testid="stSidebar"] div[role="radiogroup"] { gap: .45rem; }
       .soft-panel ol { padding-left: 1.25rem; }
       .soft-panel li { padding-left: .12rem; margin: .3rem 0; line-height: 1.5; }
+      [data-testid="stVideo"] video {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        max-height: min(56vh, 460px);
+        height: auto;
+        object-fit: contain;
+        margin-inline: auto;
+      }
       @media (max-width: 640px) {
         .block-container { padding-top: 1.15rem; padding-bottom: 1.8rem; }
         .metric-card { padding: .95rem 1rem; min-height: 0; }
         .metric-value { font-size: 1.65rem; }
+        [data-testid="stVideo"] video { max-height: min(52vh, 360px); }
       }
     </style>
     """,
@@ -282,7 +292,7 @@ if page == "Static Sign Recognition":
     st.markdown("<div class='section-title'>Live Static Recognition Workspace</div>", unsafe_allow_html=True)
     st.caption("Allow camera access when prompted. Keep your hand fully visible and hold one static sign steadily.")
 
-    left, right = st.columns([1.65, 1], gap="large")
+    left, right = st.columns([1.2, 1], gap="large")
 
     with left:
         st.markdown("<div class='soft-panel'><span class='section-title'>📷 Camera feed</span><br><span style='color:#71827c;font-size:.85rem'>Hand landmarks are tracked and normalized in real time.</span></div>", unsafe_allow_html=True)
@@ -370,7 +380,7 @@ elif page == "Dynamic Word Recognition":
     st.markdown("<div class='section-title'>Dynamic ISL Word Recognition</div>", unsafe_allow_html=True)
     st.caption("Recognize dynamic words and conversational phrases using the pretrained MobileNetV2 + Bi-GRU deep learning model (16 temporal frames).")
 
-    dyn_left, dyn_right = st.columns([1.5, 1], gap="large")
+    dyn_left, dyn_right = st.columns([1.2, 1], gap="large")
 
     project_root = Path(__file__).resolve().parents[1]
     samples_dir = project_root / "external" / "isl_dynamic" / "Sample Videos"
@@ -416,7 +426,11 @@ elif page == "Dynamic Word Recognition":
                 _show_browser_video(temp_path)
 
         st.write("")
-        analyze_btn = st.button("🚀 Recognize Dynamic Sign", type="primary", use_container_width=True)
+
+    with dyn_right:
+        prediction_slot = st.empty()
+        analyze_btn = st.button("🚀 Recognize Dynamic Sign", type="primary", width="stretch")
+        speak_slot = st.empty()
 
     # Run inference and store results in session state so they persist
     # across reruns (e.g. when the Speak button is clicked).
@@ -437,10 +451,11 @@ elif page == "Dynamic Word Recognition":
             if selected_language == "Hindi":
                 note_text = f"मूल संकेत (Original): {raw_pred}"
 
-            st.markdown(
-                f"<div class='metric-card'><div class='metric-label'>PREDICTED DYNAMIC SIGN ({selected_language.upper()})</div><div class='metric-value'>{display_pred}</div><div class='metric-note'>{note_text}</div></div>",
-                unsafe_allow_html=True,
-            )
+            with prediction_slot.container():
+                st.markdown(
+                    f"<div class='metric-card'><div class='metric-label'>PREDICTED DYNAMIC SIGN ({selected_language.upper()})</div><div class='metric-value'>{display_pred}</div><div class='metric-note'>{note_text}</div></div>",
+                    unsafe_allow_html=True,
+                )
             st.write("")
             st.markdown(
                 f"<div class='metric-card'><div class='metric-label'>MODEL CONFIDENCE</div><div class='metric-value'>{confidence:.1%}</div><div class='metric-note'>Softmax confidence score</div></div>",
@@ -449,7 +464,8 @@ elif page == "Dynamic Word Recognition":
             st.write("")
             st.success(f"● Sign Recognized: **{display_pred}** ({confidence:.1%})")
 
-            _show_dynamic_audio_button(raw_pred, selected_language)
+            with speak_slot.container():
+                _show_dynamic_audio_button(raw_pred, selected_language)
 
             if top3:
                 st.write("")
@@ -470,10 +486,11 @@ elif page == "Dynamic Word Recognition":
             st.error(f"Inference error: {res.get('error', 'Unknown error')}")
         else:
             waiting_sign = "Waiting for video" if selected_language == "English" else "वीडियो की प्रतीक्षा है"
-            st.markdown(
-                f"<div class='metric-card'><div class='metric-label'>PREDICTED DYNAMIC SIGN</div><div class='metric-value'>{waiting_sign}</div><div class='metric-note'>Select a sample or upload a clip</div></div>",
-                unsafe_allow_html=True,
-            )
+            with prediction_slot.container():
+                st.markdown(
+                    f"<div class='metric-card'><div class='metric-label'>PREDICTED DYNAMIC SIGN</div><div class='metric-value'>{waiting_sign}</div><div class='metric-note'>Select a sample or upload a clip</div></div>",
+                    unsafe_allow_html=True,
+                )
             st.write("")
             st.markdown(
                 f"<div class='metric-card'><div class='metric-label'>MODEL CONFIDENCE</div><div class='metric-value'>—</div><div class='metric-note'>Click 'Recognize Dynamic Sign' above</div></div>",
