@@ -1,4 +1,4 @@
-qimport sys
+import sys
 import os
 import hashlib
 import base64
