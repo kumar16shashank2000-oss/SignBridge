@@ -1,4 +1,4 @@
-import sys
+qimport sys
 import os
 import hashlib
 import base64
@@ -15,9 +15,15 @@ import streamlit as st
 from streamlit_webrtc import VideoProcessorBase, webrtc_streamer
 
 from src.video_processor import SignVideoProcessor
-from src.models.dynamic_client import predict_dynamic_video
 from src.data.translations import translate_sign, get_spoken_text
 from src.utils.tts_helper import speak_text
+
+STATIC_PREVIEW_MODE = os.getenv("SIGNBRIDGE_CLOUD_STATIC_PREVIEW", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 
 
 def _is_browser_ready_video(video_path: Path) -> bool:
@@ -276,21 +282,27 @@ with st.sidebar:
     st.divider()
     st.markdown("**System Architecture**")
     st.markdown("<span class='status-dot'></span> **Static**: MLP Neural Network (A–E, 0–9)", unsafe_allow_html=True)
-    st.markdown("<span class='status-dot'></span> **Dynamic**: MobileNetV2 + Bi-GRU (61 Words)", unsafe_allow_html=True)
+    if STATIC_PREVIEW_MODE:
+        st.markdown("**Dynamic**: unavailable in hosted preview")
+    else:
+        st.markdown("<span class='status-dot'></span> **Dynamic**: MobileNetV2 + Bi-GRU (61 Words)", unsafe_allow_html=True)
     st.markdown("<span class='status-dot'></span> **Voice**: Web Speech API (EN / HI)", unsafe_allow_html=True)
-    st.caption("Multimodal dual-pipeline architecture.")
+    st.caption("Static-recognition preview." if STATIC_PREVIEW_MODE else "Multimodal dual-pipeline architecture.")
 
 st.markdown("<div class='brand-kicker'>Computer vision · Machine learning · Accessibility</div>", unsafe_allow_html=True)
 st.markdown("<div class='hero-title'>Real-Time Sign Language<br>Communication and Learning Assistant</div>", unsafe_allow_html=True)
-st.markdown(
-    "<div class='hero-copy'>An assistive multimodal prototype combining static fingerspelling landmark recognition and dynamic sequence action recognition with multilingual voice output.</div>",
-    unsafe_allow_html=True,
+hero_copy = (
+    "Hosted static-recognition preview for fingerspelling, with multilingual voice output. "
+    "Dynamic Word Recognition remains available in the local development version."
+    if STATIC_PREVIEW_MODE
+    else "An assistive multimodal prototype combining static fingerspelling landmark recognition and dynamic sequence action recognition with multilingual voice output."
 )
+st.markdown(f"<div class='hero-copy'>{html.escape(hero_copy)}</div>", unsafe_allow_html=True)
 st.write("")
 
 if page == "Static Sign Recognition":
     st.markdown("<div class='section-title'>Live Static Recognition Workspace</div>", unsafe_allow_html=True)
-    st.caption("Allow camera access when prompted. Keep your hand fully visible and hold one static sign steadily.")
+    st.caption("Allow camera access when prompted. Keep your hand fully visible and hold one static sign steadily. Some networks may require TURN for WebRTC.")
 
     left, right = st.columns([1.2, 1], gap="large")
 
@@ -300,6 +312,11 @@ if page == "Static Sign Recognition":
             webrtc_ctx = webrtc_streamer(
                 key="sign-language-camera",
                 video_processor_factory=BrowserVideoProcessor,
+                rtc_configuration={
+                    "iceServers": [
+                        {"urls": ["stun:stun.l.google.com:19302"]}
+                    ]
+                },
                 media_stream_constraints={
                     "video": {
                         "width": {"ideal": 1280},
@@ -313,7 +330,8 @@ if page == "Static Sign Recognition":
             )
         except Exception:
             webrtc_ctx = None
-            st.info("Webcam streamer initializes when accessed from a web browser.")
+            st.warning("Webcam streaming could not be initialized. Check browser camera access and reload the page.")
+        st.caption("If the camera does not connect, allow browser access and retry. Restrictive networks may require TURN.")
         st.caption("Tip: good lighting, a plain background, and a steady hand can improve recognition.")
 
     with right:
@@ -376,6 +394,13 @@ if page == "Static Sign Recognition":
     st.write("")
     st.markdown("<div class='soft-panel'><div class='section-title'>🎓 Learning Mode</div><p style='color:#60736c;margin-bottom:.3rem'>Practice Mode with target sign guidance is planned future scope.</p></div>", unsafe_allow_html=True)
 
+elif page == "Dynamic Word Recognition" and STATIC_PREVIEW_MODE:
+    st.markdown("<div class='section-title'>Dynamic ISL Word Recognition</div>", unsafe_allow_html=True)
+    st.info(
+        "Dynamic Word Recognition is unavailable in this hosted Static Recognition Preview. "
+        "It remains available in the local Windows development version with its separate inference environment."
+    )
+
 elif page == "Dynamic Word Recognition":
     st.markdown("<div class='section-title'>Dynamic ISL Word Recognition</div>", unsafe_allow_html=True)
     st.caption("Recognize dynamic words and conversational phrases using the pretrained MobileNetV2 + Bi-GRU deep learning model (16 temporal frames).")
@@ -436,6 +461,8 @@ elif page == "Dynamic Word Recognition":
     # across reruns (e.g. when the Speak button is clicked).
     if analyze_btn and selected_video_path and selected_video_path.exists():
         with st.spinner("Analyzing 16-frame sequence with MobileNetV2 + Bi-GRU..."):
+            from src.models.dynamic_client import predict_dynamic_video
+
             res = predict_dynamic_video(str(selected_video_path))
         st.session_state["dyn_result"] = res
 

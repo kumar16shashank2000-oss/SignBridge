@@ -134,6 +134,20 @@ streamlit run src/app.py
 
 Allow browser camera access when prompted to use Static Sign Recognition. The dynamic page remains available only when its separate Python environment and model assets are present.
 
+## Streamlit Community Cloud static preview
+
+The first hosted version can run in static-recognition preview mode without changing the local Windows workflow. Deploy `src/app.py` with Python 3.12 and the root `requirements.txt`; the separate `requirements-dynamic.txt` is for local dynamic inference and should not be combined into the Cloud environment.
+
+In the app's Community Cloud **Secrets** settings, add this top-level setting:
+
+```toml
+SIGNBRIDGE_CLOUD_STATIC_PREVIEW = "true"
+```
+
+This is a non-secret mode flag. Streamlit exposes top-level Cloud settings as environment variables, which the app reads to keep Dynamic Word Recognition visible but unavailable in the hosted preview. If the flag is absent, the app keeps its normal local behavior, including the Windows dynamic inference path. Do not commit `.streamlit/secrets.toml`; it remains ignored by Git.
+
+The hosted preview uses browser WebRTC for static recognition and includes a STUN server setting. Remote webcam access has not been verified; restrictive networks may require TURN configuration later. See the [Community Cloud deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy) and [secrets guidance](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management) when preparing the hosted app.
+
 ## How to use
 
 1. Start the app and select **Static Sign Recognition** or **Dynamic Word Recognition** from the sidebar.
