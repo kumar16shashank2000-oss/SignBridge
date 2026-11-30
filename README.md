@@ -126,27 +126,45 @@ The repository has not been tested with a fresh installation from these files. C
 
 ## Run the application
 
-With the main environment activated and the dynamic environment installed as above, run from the repository root:
+From the repository root in PowerShell, start the main Windows environment directly with:
 
 ```powershell
-streamlit run src/app.py
+.\.venv\Scripts\streamlit.exe run src/app.py
 ```
 
-Allow browser camera access when prompted to use Static Sign Recognition. The dynamic page remains available only when its separate Python environment and model assets are present.
+The app normally opens at `http://localhost:8501`. If that port is busy, choose another explicitly, for example:
+
+```powershell
+.\.venv\Scripts\streamlit.exe run src/app.py --server.port 8502
+```
+
+If `.venv` is already activated, `streamlit run src/app.py` is equivalent.
+
+Python statements belong in Python, not after the Streamlit command. For example, inspect the interpreter separately with `python -c "import sys; print(sys.version)"`. Do not append `import sys` to `streamlit run src/app.py`.
+
+Allow browser camera access when prompted to use Static Sign Recognition. Local Dynamic Word Recognition uses the separate `.venv_dynamic_test` Windows environment and the sample videos in the nested `external/isl_dynamic/` repository.
 
 ## Streamlit Community Cloud static preview
 
-The first hosted version can run in static-recognition preview mode without changing the local Windows workflow. Deploy `src/app.py` with Python 3.12 and the root `requirements.txt`; the separate `requirements-dynamic.txt` is for local dynamic inference and should not be combined into the Cloud environment.
+Use these settings when creating the Community Cloud app:
 
-In the app's Community Cloud **Secrets** settings, add this top-level setting:
+- **Repository:** `kumar16shashank2000-oss/SignBridge`
+- **Branch:** `main`
+- **Main file:** `src/app.py`
+- **Python:** `3.12`, selected in Advanced settings
+- **Dependencies:** root `requirements.txt` (the static app dependencies)
+
+Do not use `requirements-dynamic.txt` for the Cloud preview or combine it with the root requirements. That separate file is for the local dynamic inference environment. The app does not currently need custom `.streamlit/config.toml` settings; there is no `packages.txt`. The first Cloud build must still confirm that the Linux image has no missing system libraries.
+
+In the app's Community Cloud **Secrets** settings, add this top-level mode setting:
 
 ```toml
 SIGNBRIDGE_CLOUD_STATIC_PREVIEW = "true"
 ```
 
-This is a non-secret mode flag. Streamlit exposes top-level Cloud settings as environment variables, which the app reads to keep Dynamic Word Recognition visible but unavailable in the hosted preview. If the flag is absent, the app keeps its normal local behavior, including the Windows dynamic inference path. Do not commit `.streamlit/secrets.toml`; it remains ignored by Git.
+This is a non-secret mode flag; the app needs no API keys or other credentials. Streamlit exposes top-level Cloud settings as environment variables, which the app reads to keep Dynamic Word Recognition visible but unavailable in the hosted preview. If the flag is absent or false, normal local behavior remains enabled, including the Windows dynamic inference path. Do not commit `.streamlit/secrets.toml`; it remains ignored by Git.
 
-The hosted preview uses browser WebRTC for static recognition and includes a STUN server setting. Remote webcam access has not been verified; restrictive networks may require TURN configuration later. See the [Community Cloud deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy) and [secrets guidance](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management) when preparing the hosted app.
+The hosted preview uses browser WebRTC for static recognition and includes a STUN server setting. Visitors need to grant browser camera permission over HTTPS. Remote webcam access has not been verified; restrictive networks may require TURN configuration later. Dynamic inference and bundled sample videos are not available in the hosted preview. See the [Community Cloud deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy) and [secrets guidance](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management) when preparing the hosted app.
 
 ## How to use
 
