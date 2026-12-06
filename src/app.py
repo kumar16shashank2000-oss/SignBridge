@@ -1,6 +1,7 @@
 import sys
 import os
 import hashlib
+import logging
 import tempfile
 import base64
 import html
@@ -17,6 +18,9 @@ from streamlit_webrtc import VideoProcessorBase, webrtc_streamer
 
 from src.data.translations import translate_sign, get_spoken_text
 from src.utils.tts_helper import speak_text
+
+logger = logging.getLogger("signbridge")
+
 
 def _cloud_setting(name: str) -> str:
     """Read a deployment value from environment variables or Streamlit secrets."""
@@ -47,7 +51,62 @@ def _webrtc_rtc_configuration() -> dict[str, list[dict[str, object]]]:
             turn_server["username"] = username
             turn_server["credential"] = credential
         ice_servers.append(turn_server)
+    logger.info(
+        "WebRTC ICE configuration: STUN enabled, TURN URL count=%d, "
+        "TURN username configured=%s, TURN credential configured=%s",
+        len(turn_urls),
+        bool(username) if turn_urls else False,
+        bool(credential) if turn_urls else False,
+    )
     return {"iceServers": ice_servers}
+
+
+def _attach_webrtc_peer_diagnostics(webrtc_ctx) -> None:
+    """Log server-side aiortc connection transitions without exposing secrets."""
+    try:
+        get_worker = getattr(webrtc_ctx, "_get_worker", None)
+        worker = get_worker() if callable(get_worker) else None
+        peer = getattr(worker, "pc", None) if worker is not None else None
+    except Exception:
+        logger.exception("Could not inspect the Streamlit-WebRTC worker")
+        return
+
+    if peer is None:
+        state = getattr(webrtc_ctx, "state", None)
+        logger.info(
+            "WebRTC peer connection is not created yet; component playing=%s signalling=%s",
+            getattr(state, "playing", None),
+            getattr(state, "signalling", None),
+        )
+        return
+
+    if getattr(peer, "_signbridge_diagnostics_attached", False):
+        return
+
+    transitions = (
+        ("iceconnectionstatechange", "iceConnectionState"),
+        ("connectionstatechange", "connectionState"),
+        ("signalingstatechange", "signalingState"),
+    )
+    try:
+        for event_name, state_name in transitions:
+            def _log_transition(event_name=event_name, state_name=state_name):
+                logger.info(
+                    "WebRTC %s changed to %s",
+                    state_name,
+                    getattr(peer, state_name, "unknown"),
+                )
+
+            peer.on(event_name, _log_transition)
+        peer._signbridge_diagnostics_attached = True
+        logger.info(
+            "WebRTC peer connection observed: ICE=%s peer=%s signaling=%s",
+            getattr(peer, "iceConnectionState", "unknown"),
+            getattr(peer, "connectionState", "unknown"),
+            getattr(peer, "signalingState", "unknown"),
+        )
+    except Exception:
+        logger.exception("Could not attach WebRTC peer-state diagnostics")
 
 
 def _dynamic_sample_video_paths(project_root: Path) -> dict[str, Path]:
@@ -221,7 +280,14 @@ class BrowserVideoProcessor(VideoProcessorBase):
         # Load OpenCV and the static model only when webcam recognition starts.
         from src.video_processor import SignVideoProcessor
 
-        self.processor = SignVideoProcessor()
+        logger.info("Initializing static video processor with Python %s", sys.executable)
+        try:
+            self.processor = SignVideoProcessor()
+        except Exception:
+            logger.exception("Static video processor initialization failed")
+            raise
+        logger.info("Static video processor initialized successfully")
+        self._frame_count = 0
         # Keep the latest prediction on this WebRTC processor instance.
         self.prediction_lock = threading.Lock()
         self.latest_prediction = {
@@ -231,8 +297,15 @@ class BrowserVideoProcessor(VideoProcessorBase):
         }
 
     def recv(self, frame):
-        image = frame.to_ndarray(format="bgr24")
-        result = self.processor.process_frame(image)
+        self._frame_count += 1
+        if self._frame_count == 1 or self._frame_count % 120 == 0:
+            logger.info("WebRTC video frame received by processor; count=%d", self._frame_count)
+        try:
+            image = frame.to_ndarray(format="bgr24")
+            result = self.processor.process_frame(image)
+        except Exception:
+            logger.exception("Static video frame processing failed at frame %d", self._frame_count)
+            raise
 
         # Publish the newest result safely for the Streamlit page.
         with self.prediction_lock:
@@ -342,11 +415,22 @@ if page == "Static Sign Recognition":
 
     with left:
         st.markdown("<div class='soft-panel'><span class='section-title'>📷 Camera feed</span><br><span style='color:#71827c;font-size:.85rem'>Hand landmarks are tracked and normalized in real time.</span></div>", unsafe_allow_html=True)
+        webrtc_ctx = None
+
+        def _log_webrtc_component_state():
+            state = getattr(webrtc_ctx, "state", None)
+            logger.info(
+                "WebRTC component state changed: playing=%s signalling=%s",
+                getattr(state, "playing", None),
+                getattr(state, "signalling", None),
+            )
+
         try:
             webrtc_ctx = webrtc_streamer(
                 key="sign-language-camera",
                 video_processor_factory=BrowserVideoProcessor,
                 rtc_configuration=_webrtc_rtc_configuration(),
+                on_change=_log_webrtc_component_state,
                 media_stream_constraints={
                     "video": {
                         "width": {"ideal": 1280},
@@ -358,7 +442,9 @@ if page == "Static Sign Recognition":
                 },
                 async_processing=True,
             )
+            _attach_webrtc_peer_diagnostics(webrtc_ctx)
         except Exception:
+            logger.exception("WebRTC streamer initialization failed")
             webrtc_ctx = None
             st.warning("Webcam streaming could not be initialized. Check browser camera access and reload the page.")
         st.caption("If the camera does not connect, allow browser access and retry. Restrictive networks may require TURN.")

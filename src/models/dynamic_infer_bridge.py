@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import sys
+import traceback
 from pathlib import Path
 
 # Ensure PyTorch CPU backend is used for Keras 3
@@ -79,8 +80,27 @@ def sample_video_frames(video_path: str, target_len: int = 16, target_size: tupl
 
 def run_inference(video_path: str, model_path: str, mapping_path: str):
     """Run model prediction on a video path and return dictionary result."""
+    import cv2
     import keras
     import numpy as np
+    import torch
+
+    print(
+        "SIGNBRIDGE_IMPORTS "
+        + json.dumps(
+            {
+                "python": sys.executable,
+                "keras": keras.__version__,
+                "torch": torch.__version__,
+                "opencv": cv2.__version__,
+                "numpy": np.__version__,
+                "keras_backend": os.environ.get("KERAS_BACKEND"),
+            },
+            sort_keys=True,
+        ),
+        file=sys.stderr,
+        flush=True,
+    )
 
     resolved_model = str(Path(model_path).resolve())
     resolved_mapping = str(Path(mapping_path).resolve())
@@ -138,6 +158,22 @@ def main():
 
     args = parser.parse_args()
 
+    print(
+        "SIGNBRIDGE_RUNTIME "
+        + json.dumps(
+            {
+                "python": sys.executable,
+                "cwd": str(Path.cwd()),
+                "pythonhome": os.environ.get("PYTHONHOME"),
+                "pythonpath": os.environ.get("PYTHONPATH"),
+                "keras_backend": os.environ.get("KERAS_BACKEND"),
+            },
+            sort_keys=True,
+        ),
+        file=sys.stderr,
+        flush=True,
+    )
+
     project_root = Path(__file__).resolve().parents[2]
     model_path = args.model if args.model else str(project_root / "models" / "dynamic" / "dynamic_model.keras")
     mapping_path = args.mapping if args.mapping else str(project_root / "models" / "dynamic" / "class_mapping.json")
@@ -147,9 +183,13 @@ def main():
         print(json.dumps(result))
         sys.exit(0)
     except Exception as e:
+        error_traceback = traceback.format_exc()
+        print("SIGNBRIDGE_TRACEBACK " + error_traceback, file=sys.stderr, flush=True)
         err_res = {
             "success": False,
-            "error": str(e)
+            "error": str(e),
+            "traceback": error_traceback,
+            "python": sys.executable,
         }
         print(json.dumps(err_res))
         sys.exit(1)

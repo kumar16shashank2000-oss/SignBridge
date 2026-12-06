@@ -65,7 +65,7 @@ The dynamic page accepts `.mp4`, `.mov`, and `.avi` uploads. Uploads and any H.2
 
 1. The user selects a tracked demo from `data/dynamic_samples/`, any additional local clips in `external/isl_dynamic/Sample Videos/`, or uploads a video on the Dynamic Word Recognition page.
 2. The user selects **Recognize Dynamic Sign**. The app passes the clip path to `predict_dynamic_video()` in `src/models/dynamic_client.py`.
-3. The client uses `.venv_dynamic_test` on Windows or the active application interpreter on Linux; `SIGNBRIDGE_DYNAMIC_PYTHON` can override this and `SIGNBRIDGE_DYNAMIC_TIMEOUT_SECONDS` sets the default timeout (120 seconds).
+3. The client uses `.venv_dynamic_test` on Windows (or a Windows-only `SIGNBRIDGE_DYNAMIC_PYTHON` override). On Linux it always uses the same active interpreter as Streamlit. `SIGNBRIDGE_DYNAMIC_TIMEOUT_SECONDS` sets the default timeout (120 seconds).
 4. The bridge decodes the clip, samples 16 frames uniformly across it (or pads a short clip by repeating its final frame), converts frames to RGB, resizes them to 224 x 224, and forms a float32 input array.
 5. Keras loads `models/dynamic/dynamic_model.keras`; its output indices are translated using `models/dynamic/class_mapping.json`.
 6. The bridge returns the predicted label, confidence, and ranked predictions as JSON. The UI displays the result and, where available, plays the matching file from `data/audio/en/` or `data/audio/hi/`.
@@ -156,7 +156,7 @@ Deploy the complete app using:
 
 The root requirements contain only one OpenCV distribution, `opencv-contrib-python` (required by MediaPipe). Dynamic inference uses the same OpenCV install, Keras 3.15.1, and the PyTorch 2.15.0 CPU wheel. The local `requirements-dynamic.txt` remains for the separate Windows dynamic environment; Community Cloud does not use it.
 
-The application no longer reads `SIGNBRIDGE_CLOUD_STATIC_PREVIEW`, so an old value of `true` in Cloud secrets cannot disable dynamic inference. No credentials are required for normal operation. Browser camera access uses the existing public STUN server. If a user network blocks direct WebRTC traffic, optional TURN settings can be added to Community Cloud Secrets:
+The application no longer reads `SIGNBRIDGE_CLOUD_STATIC_PREVIEW`, so an old value of `true` in Cloud secrets cannot disable dynamic inference. No credentials are required for normal operation. Browser camera access uses the existing public STUN server. STUN helps discover a network address but does not relay media and cannot guarantee a connection on restrictive networks. If a network blocks direct WebRTC traffic, configure TURN using credentials from a TURN provider and these Community Cloud Secrets:
 
 ```toml
 SIGNBRIDGE_TURN_URLS = "turns:your-turn-provider.example:443?transport=tcp,turn:your-turn-provider.example:3478"
@@ -164,7 +164,7 @@ SIGNBRIDGE_TURN_USERNAME = "provider-username"
 SIGNBRIDGE_TURN_CREDENTIAL = "provider-credential"
 ```
 
-The TURN values are read from Streamlit secrets or environment variables. Do not commit credentials or `.streamlit/secrets.toml`.
+`SIGNBRIDGE_TURN_URLS` accepts comma-separated provider URLs, such as a UDP and a TLS/TCP endpoint. `SIGNBRIDGE_TURN_USERNAME` and `SIGNBRIDGE_TURN_CREDENTIAL` must match the provider's credentials when authentication is required. The app logs whether TURN is configured and logs server-side ICE, peer, signaling, processor, and frame states; it never logs TURN values. Do not commit credentials or `.streamlit/secrets.toml`.
 
 Community Cloud's available memory and CPU vary by app. Both models are preserved, dynamic jobs are serialized, and uploaded-video frame sampling is bounded to 16 frames. The actual hosted resource allocation and browser WebRTC connection still need validation from the deployed app's logs and browser.
 
