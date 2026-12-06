@@ -1,6 +1,7 @@
 import sys
 import os
 import hashlib
+import tempfile
 import base64
 import html
 import uuid
@@ -17,19 +18,42 @@ from streamlit_webrtc import VideoProcessorBase, webrtc_streamer
 from src.data.translations import translate_sign, get_spoken_text
 from src.utils.tts_helper import speak_text
 
-STATIC_PREVIEW_MODE = os.getenv("SIGNBRIDGE_CLOUD_STATIC_PREVIEW", "").strip().lower() in {
-    "1",
-    "true",
-    "yes",
-    "on",
-}
+def _cloud_setting(name: str) -> str:
+    """Read a deployment value from environment variables or Streamlit secrets."""
+    value = os.getenv(name, "").strip()
+    if value:
+        return value
+    try:
+        return str(st.secrets.get(name, "")).strip()
+    except Exception:
+        return ""
+
+
+def _webrtc_rtc_configuration() -> dict[str, list[dict[str, object]]]:
+    """Use STUN by default and optional deployment-provided TURN relay settings."""
+    ice_servers: list[dict[str, object]] = [
+        {"urls": ["stun:stun.l.google.com:19302"]}
+    ]
+    turn_urls = [
+        url.strip()
+        for url in _cloud_setting("SIGNBRIDGE_TURN_URLS").split(",")
+        if url.strip()
+    ]
+    if turn_urls:
+        turn_server: dict[str, object] = {"urls": turn_urls}
+        username = _cloud_setting("SIGNBRIDGE_TURN_USERNAME")
+        credential = _cloud_setting("SIGNBRIDGE_TURN_CREDENTIAL")
+        if username and credential:
+            turn_server["username"] = username
+            turn_server["credential"] = credential
+        ice_servers.append(turn_server)
+    return {"iceServers": ice_servers}
 
 
 def _dynamic_sample_video_paths(project_root: Path) -> dict[str, Path]:
     """Find tracked Cloud demos first, then any full local sample collection."""
     sample_directories = [project_root / "data" / "dynamic_samples"]
-    if not STATIC_PREVIEW_MODE:
-        sample_directories.append(project_root / "external" / "isl_dynamic" / "Sample Videos")
+    sample_directories.append(project_root / "external" / "isl_dynamic" / "Sample Videos")
     sample_paths: dict[str, Path] = {}
     for sample_directory in sample_directories:
         if not sample_directory.is_dir():
@@ -67,8 +91,7 @@ def _browser_video_path(source_path: Path) -> Path:
         for chunk in iter(lambda: source_file.read(1024 * 1024), b""):
             digest.update(chunk)
 
-    project_root = Path(__file__).resolve().parents[1]
-    cache_dir = project_root / "dataset" / "temp" / "video_cache"
+    cache_dir = Path(tempfile.gettempdir()) / "signbridge" / "video_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_path = cache_dir / f"{digest.hexdigest()}_h264.mp4"
 
@@ -298,20 +321,15 @@ with st.sidebar:
     st.divider()
     st.markdown("**System Architecture**")
     st.markdown("<span class='status-dot'></span> **Static**: MLP Neural Network (A–E, 0–9)", unsafe_allow_html=True)
-    if STATIC_PREVIEW_MODE:
-        st.markdown("**Dynamic**: sample playback; inference is local only")
-    else:
-        st.markdown("<span class='status-dot'></span> **Dynamic**: MobileNetV2 + Bi-GRU (61 Words)", unsafe_allow_html=True)
+    st.markdown("<span class='status-dot'></span> **Dynamic**: MobileNetV2 + Bi-GRU (61 Words)", unsafe_allow_html=True)
     st.markdown("<span class='status-dot'></span> **Voice**: Web Speech API (EN / HI)", unsafe_allow_html=True)
-    st.caption("Static-recognition preview." if STATIC_PREVIEW_MODE else "Multimodal dual-pipeline architecture.")
+    st.caption("Multimodal dual-pipeline architecture.")
 
 st.markdown("<div class='brand-kicker'>Computer vision · Machine learning · Accessibility</div>", unsafe_allow_html=True)
 st.markdown("<div class='hero-title'>Real-Time Sign Language<br>Communication and Learning Assistant</div>", unsafe_allow_html=True)
 hero_copy = (
-    "Hosted preview for static fingerspelling and dynamic video playback, with multilingual voice output. "
-    "Dynamic model inference remains available in the local development version."
-    if STATIC_PREVIEW_MODE
-    else "An assistive multimodal prototype combining static fingerspelling landmark recognition and dynamic sequence action recognition with multilingual voice output."
+    "An assistive multimodal prototype combining static fingerspelling landmark recognition "
+    "and dynamic sequence action recognition with multilingual voice output."
 )
 st.markdown(f"<div class='hero-copy'>{html.escape(hero_copy)}</div>", unsafe_allow_html=True)
 st.write("")
@@ -328,11 +346,7 @@ if page == "Static Sign Recognition":
             webrtc_ctx = webrtc_streamer(
                 key="sign-language-camera",
                 video_processor_factory=BrowserVideoProcessor,
-                rtc_configuration={
-                    "iceServers": [
-                        {"urls": ["stun:stun.l.google.com:19302"]}
-                    ]
-                },
+                rtc_configuration=_webrtc_rtc_configuration(),
                 media_stream_constraints={
                     "video": {
                         "width": {"ideal": 1280},
@@ -412,13 +426,7 @@ if page == "Static Sign Recognition":
 
 elif page == "Dynamic Word Recognition":
     st.markdown("<div class='section-title'>Dynamic ISL Word Recognition</div>", unsafe_allow_html=True)
-    if STATIC_PREVIEW_MODE:
-        st.info(
-            "Sample and uploaded videos can be previewed here. Dynamic model inference runs in the local "
-            "Windows development environment and is unavailable in this hosted preview."
-        )
-    else:
-        st.caption("Recognize dynamic words and conversational phrases using the pretrained MobileNetV2 + Bi-GRU deep learning model (16 temporal frames).")
+    st.caption("Recognize dynamic words and conversational phrases using the pretrained MobileNetV2 + Bi-GRU deep learning model (16 temporal frames).")
 
     dyn_left, dyn_right = st.columns([1.2, 1], gap="large")
 
@@ -463,22 +471,24 @@ elif page == "Dynamic Word Recognition":
                 key="dynamic_video_upload",
             )
             if uploaded_file is not None:
-                uploaded_data = uploaded_file.getvalue()
+                uploaded_data = uploaded_file.getbuffer()
                 upload_suffix = Path(uploaded_file.name).suffix.lower()
                 if upload_suffix not in {".mp4", ".mov", ".avi"}:
                     st.error("Please upload an MP4, MOV, or AVI video.")
                 else:
-                    upload_dir = project_root / "dataset" / "temp" / "uploads"
+                    upload_dir = Path(tempfile.gettempdir()) / "signbridge" / "uploads"
                     upload_path = upload_dir / f"{hashlib.sha256(uploaded_data).hexdigest()}{upload_suffix}"
                     try:
                         upload_dir.mkdir(parents=True, exist_ok=True)
                         if not upload_path.is_file():
-                            upload_path.write_bytes(uploaded_data)
+                            with upload_path.open("wb") as destination:
+                                destination.write(uploaded_data)
                     except OSError as error:
                         st.error(f"Could not store the uploaded video for processing: {error}")
                     else:
                         selected_video_path = upload_path
                         _show_browser_video(upload_path)
+                del uploaded_data
 
         st.write("")
 
@@ -488,12 +498,8 @@ elif page == "Dynamic Word Recognition":
             "🚀 Recognize Dynamic Sign",
             type="primary",
             width="stretch",
-            disabled=STATIC_PREVIEW_MODE or selected_video_path is None,
-            help=(
-                "Dynamic inference uses the separate local Windows environment."
-                if STATIC_PREVIEW_MODE
-                else "Select or upload a video first."
-            ),
+            disabled=selected_video_path is None,
+            help="Select or upload a video first.",
         )
         speak_slot = st.empty()
 
@@ -508,10 +514,7 @@ elif page == "Dynamic Word Recognition":
 
     with dyn_right:
         res = st.session_state.get("dyn_result")
-        if STATIC_PREVIEW_MODE:
-            with prediction_slot.container():
-                st.info("Dynamic inference is unavailable in this hosted preview; the selected video remains available above.")
-        elif res and res.get("success"):
+        if res and res.get("success"):
             raw_pred = res.get("predicted_sign", "Unknown")
             confidence = float(res.get("confidence", 0.0))
             top3 = res.get("top3", [])

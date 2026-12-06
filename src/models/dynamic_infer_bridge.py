@@ -7,6 +7,9 @@ from pathlib import Path
 # Ensure PyTorch CPU backend is used for Keras 3
 os.environ["KERAS_BACKEND"] = "torch"
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 def sample_video_frames(video_path: str, target_len: int = 16, target_size: tuple = (224, 224)):
     """Sample exactly 16 RGB frames resized to 224x224 from a video file."""
@@ -21,31 +24,56 @@ def sample_video_frames(video_path: str, target_len: int = 16, target_size: tupl
     if not cap.isOpened():
         raise ValueError(f"Could not open video file: {resolved_path}")
 
-    frames = []
+    total = 0
     try:
+        while True:
+            ret, _frame = cap.read()
+            if not ret:
+                break
+            total += 1
+    finally:
+        cap.release()
+    del _frame
+
+    if total == 0:
+        raise ValueError(f"No valid frames extracted from: {resolved_path}")
+
+    if total >= target_len:
+        indices = np.round(np.linspace(0, total - 1, target_len)).astype(int)
+        selected_indices = set(indices.tolist())
+    else:
+        selected_indices = set(range(total))
+
+    cap = cv2.VideoCapture(resolved_path)
+    if not cap.isOpened():
+        cap.release()
+        raise ValueError(f"Could not reopen video file: {resolved_path}")
+
+    sampled = []
+    try:
+        frame_index = 0
         while True:
             ret, frame = cap.read()
             if not ret:
                 break
-            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            resized = cv2.resize(frame_rgb, (target_size[1], target_size[0]), interpolation=cv2.INTER_AREA)
-            frames.append(resized)
+            if frame_index in selected_indices:
+                frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                resized = cv2.resize(
+                    frame_rgb,
+                    (target_size[1], target_size[0]),
+                    interpolation=cv2.INTER_AREA,
+                )
+                sampled.append(resized)
+            frame_index += 1
     finally:
         cap.release()
 
-    if not frames:
+    if not sampled:
         raise ValueError(f"No valid frames extracted from: {resolved_path}")
 
-    total = len(frames)
-    if total >= target_len:
-        indices = np.round(np.linspace(0, total - 1, target_len)).astype(int)
-        sampled = [frames[i] for i in indices]
-    else:
-        sampled = list(frames)
-        while len(sampled) < target_len:
-            sampled.append(frames[-1].copy())
+    while len(sampled) < target_len:
+        sampled.append(sampled[-1].copy())
 
-    # Shape: (16, 224, 224, 3), float32 in [0, 255]
     return np.array(sampled, dtype=np.float32)
 
 

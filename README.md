@@ -33,15 +33,15 @@ Learning Mode is displayed as planned future work and is not implemented. Static
 The sidebar in `src/app.py` provides four pages:
 
 1. **Static Sign Recognition** - browser webcam feed, hand landmarks, current static prediction, confidence/status, language selection, and a Speak Sign control.
-2. **Dynamic Word Recognition** - choose an available demonstration clip or upload a video, preview it, request inference where the local runtime is available, view the prediction and top three results, and play available recorded audio.
+2. **Dynamic Word Recognition** - choose an available demonstration clip or upload a video, preview it, run inference, view the prediction and top three results, and play available recorded audio.
 3. **Sign Guide** - supported static classes and examples of dynamic classes.
 4. **About the Project** - a summary of the system architecture and scope.
 
-The dynamic page accepts `.mp4`, `.mov`, and `.avi` uploads. For browser playback, `src/app.py` may transcode a clip to H.264 MP4 and cache it under `dataset/temp/video_cache/`.
+The dynamic page accepts `.mp4`, `.mov`, and `.avi` uploads. Uploads and any H.264 browser-preview cache are stored under the operating system's temporary directory (under `signbridge/uploads` and `signbridge/video_cache`).
 
 ## Technologies
 
-- Python 3.13 for the main Streamlit application and Python 3.12 for the dynamic inference subprocess.
+- Python 3.13 for the local main application and Python 3.12 for the separate local dynamic environment. Community Cloud is currently reported to use Python 3.14.10; a clean Linux build for that runtime remains unverified.
 - Streamlit and Streamlit-WebRTC for the web interface and browser camera stream.
 - MediaPipe Tasks HandLandmarker for detecting up to two hands and their landmarks.
 - OpenCV and PyAV for image/video frame handling and video playback preparation.
@@ -65,7 +65,7 @@ The dynamic page accepts `.mp4`, `.mov`, and `.avi` uploads. For browser playbac
 
 1. The user selects a tracked demo from `data/dynamic_samples/`, any additional local clips in `external/isl_dynamic/Sample Videos/`, or uploads a video on the Dynamic Word Recognition page.
 2. The user selects **Recognize Dynamic Sign**. The app passes the clip path to `predict_dynamic_video()` in `src/models/dynamic_client.py`.
-3. The client launches `src/models/dynamic_infer_bridge.py` using the exact interpreter path `.venv_dynamic_test\\Scripts\\python.exe` and enforces a 25-second timeout by default.
+3. The client uses `.venv_dynamic_test` on Windows or the active application interpreter on Linux; `SIGNBRIDGE_DYNAMIC_PYTHON` can override this and `SIGNBRIDGE_DYNAMIC_TIMEOUT_SECONDS` sets the default timeout (120 seconds).
 4. The bridge decodes the clip, samples 16 frames uniformly across it (or pads a short clip by repeating its final frame), converts frames to RGB, resizes them to 224 x 224, and forms a float32 input array.
 5. Keras loads `models/dynamic/dynamic_model.keras`; its output indices are translated using `models/dynamic/class_mapping.json`.
 6. The bridge returns the predicted label, confidence, and ranked predictions as JSON. The UI displays the result and, where available, plays the matching file from `data/audio/en/` or `data/audio/hi/`.
@@ -88,14 +88,14 @@ The canonical app expects these files/directories at their current paths:
 - `models/mediapipe/hand_landmarker.task` - MediaPipe Tasks hand landmark model.
 - `models/dynamic/dynamic_model.keras` - trained dynamic classifier.
 - `models/dynamic/class_mapping.json` - dynamic output index-to-label mapping.
-- `external/isl_dynamic/Sample Videos/` - bundled dynamic demonstration videos used by the UI.
+- `data/dynamic_samples/` - seven tracked dynamic demonstration videos used by the hosted app.
 - `data/audio/en/` and `data/audio/hi/` - stored audio assets used by the audio controls.
 
 `models/static_sign_classifier.joblib` is also present in the repository, but the current `SignVideoProcessor` selects `static_sign_mlp.joblib` first and uses `static_sign_extratrees.joblib` as its fallback.
 
 ## Setup
 
-The two environments are intentional. The dynamic subprocess is hard-coded to `.venv_dynamic_test`; installing dynamic packages into another environment will not satisfy that runtime path without changing source code.
+The separate Windows environments keep local development isolated. The dynamic client selects `.venv_dynamic_test` when it exists on Windows, and uses the active application interpreter on Linux, including Community Cloud.
 
 ### Main application environment (Python 3.13)
 
@@ -144,27 +144,31 @@ Python statements belong in Python, not after the Streamlit command. For example
 
 Allow browser camera access when prompted to use Static Sign Recognition. Local Dynamic Word Recognition uses the separate `.venv_dynamic_test` Windows environment. Seven curated demo clips are tracked in `data/dynamic_samples/`; a full local sample collection can also be loaded from `external/isl_dynamic/Sample Videos/` when present.
 
-## Streamlit Community Cloud static preview
+## Streamlit Community Cloud full deployment
 
-Use these settings when creating the Community Cloud app:
+Deploy the complete app using:
 
 - **Repository:** `kumar16shashank2000-oss/SignBridge`
 - **Branch:** `main`
 - **Main file:** `src/app.py`
-- **Python:** `3.12`, selected in Advanced settings
-- **Dependencies:** root `requirements.txt` (the static app dependencies)
+- **Python:** The reported Community Cloud runtime is Python 3.14.10. The dependency pins are intended for that runtime, but a clean Linux Python 3.14 build was not available during this audit and remains unverified.
+- **Dependencies:** Root `requirements.txt` for both recognition engines and `packages.txt` for the observed Linux OpenCV system dependency.
 
-Do not use `requirements-dynamic.txt` for the Cloud preview or combine it with the root requirements. That separate file is for the local dynamic inference environment. The app does not currently need custom `.streamlit/config.toml` settings; there is no `packages.txt`. The first Cloud build must still confirm that the Linux image has no missing system libraries.
+The root requirements contain only one OpenCV distribution, `opencv-contrib-python` (required by MediaPipe). Dynamic inference uses the same OpenCV install, Keras 3.15.1, and the PyTorch 2.15.0 CPU wheel. The local `requirements-dynamic.txt` remains for the separate Windows dynamic environment; Community Cloud does not use it.
 
-In the app's Community Cloud **Secrets** settings, add this top-level mode setting:
+The application no longer reads `SIGNBRIDGE_CLOUD_STATIC_PREVIEW`, so an old value of `true` in Cloud secrets cannot disable dynamic inference. No credentials are required for normal operation. Browser camera access uses the existing public STUN server. If a user network blocks direct WebRTC traffic, optional TURN settings can be added to Community Cloud Secrets:
 
 ```toml
-SIGNBRIDGE_CLOUD_STATIC_PREVIEW = "true"
+SIGNBRIDGE_TURN_URLS = "turns:your-turn-provider.example:443?transport=tcp,turn:your-turn-provider.example:3478"
+SIGNBRIDGE_TURN_USERNAME = "provider-username"
+SIGNBRIDGE_TURN_CREDENTIAL = "provider-credential"
 ```
 
-This is a non-secret mode flag; the app needs no API keys or other credentials. Streamlit exposes top-level Cloud settings as environment variables. In hosted preview mode, Dynamic Word Recognition keeps its sample selector, uploads, and video preview available, while model inference remains unavailable because it uses the local Windows runtime. If the flag is absent or false, normal local behavior remains enabled, including dynamic inference. Do not commit `.streamlit/secrets.toml`; it remains ignored by Git.
+The TURN values are read from Streamlit secrets or environment variables. Do not commit credentials or `.streamlit/secrets.toml`.
 
-The hosted preview uses browser WebRTC for static recognition and includes a STUN server setting. Visitors need to grant browser camera permission over HTTPS. Remote webcam access has not been verified; restrictive networks may require TURN configuration later. Dynamic video preview uses the tracked clips in `data/dynamic_samples/`; model inference remains local-only. See the [Community Cloud deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy) and [secrets guidance](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management) when preparing the hosted app.
+Community Cloud's available memory and CPU vary by app. Both models are preserved, dynamic jobs are serialized, and uploaded-video frame sampling is bounded to 16 frames. The actual hosted resource allocation and browser WebRTC connection still need validation from the deployed app's logs and browser.
+
+See the [Community Cloud deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy), [dependency guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/app-dependencies), and [resource-limit guidance](https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app).
 
 ## How to use
 

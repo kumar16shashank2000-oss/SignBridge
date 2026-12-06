@@ -1,18 +1,43 @@
 import json
+import os
 import subprocess
+import sys
+import threading
 from pathlib import Path
 from typing import Dict, Any, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PYTHON_EXE = PROJECT_ROOT / ".venv_dynamic_test" / "Scripts" / "python.exe"
 BRIDGE_SCRIPT = PROJECT_ROOT / "src" / "models" / "dynamic_infer_bridge.py"
+WINDOWS_DYNAMIC_PYTHON = PROJECT_ROOT / ".venv_dynamic_test" / "Scripts" / "python.exe"
+_INFERENCE_LOCK = threading.Lock()
 
 
-def predict_dynamic_video(video_path: str, timeout: int = 25) -> Dict[str, Any]:
+def _resolve_python_executable() -> Path:
+    """Use an explicit runtime, the local Windows dynamic venv, or this Python."""
+    configured_python = os.getenv("SIGNBRIDGE_DYNAMIC_PYTHON", "").strip()
+    if configured_python:
+        return Path(configured_python).expanduser()
+    if os.name == "nt" and WINDOWS_DYNAMIC_PYTHON.is_file():
+        return WINDOWS_DYNAMIC_PYTHON
+    return Path(sys.executable).resolve()
+
+
+PYTHON_EXE = _resolve_python_executable()
+
+
+def _default_timeout() -> int:
+    try:
+        return max(1, int(os.getenv("SIGNBRIDGE_DYNAMIC_TIMEOUT_SECONDS", "120")))
+    except ValueError:
+        return 120
+
+
+def predict_dynamic_video(video_path: str, timeout: Optional[int] = None) -> Dict[str, Any]:
     """
-    Execute dynamic model inference inside the isolated .venv_dynamic_test environment.
+    Execute inference with the local Windows venv or the current Linux runtime.
     Returns dictionary with predicted_sign, confidence, top3, and success flag.
     """
+    timeout = max(1, timeout if timeout is not None else _default_timeout())
     resolved_video = Path(video_path).resolve()
     if not resolved_video.exists():
         return {
@@ -23,10 +48,10 @@ def predict_dynamic_video(video_path: str, timeout: int = 25) -> Dict[str, Any]:
             "top3": [],
         }
 
-    if not PYTHON_EXE.exists():
+    if not PYTHON_EXE.is_file():
         return {
             "success": False,
-            "error": f"Dynamic Python environment not found at: {PYTHON_EXE}",
+            "error": f"Dynamic Python interpreter not found at: {PYTHON_EXE}",
             "predicted_sign": "Error",
             "confidence": 0.0,
             "top3": [],
@@ -39,13 +64,27 @@ def predict_dynamic_video(video_path: str, timeout: int = 25) -> Dict[str, Any]:
         str(resolved_video),
     ]
 
+    if not _INFERENCE_LOCK.acquire(timeout=timeout):
+        return {
+            "success": False,
+            "error": "Another dynamic inference is still running. Please retry shortly.",
+            "predicted_sign": "Busy",
+            "confidence": 0.0,
+            "top3": [],
+        }
+
     try:
+        process_env = os.environ.copy()
+        process_env.setdefault("OMP_NUM_THREADS", "1")
+        process_env.setdefault("MKL_NUM_THREADS", "1")
+        process_env.setdefault("OPENBLAS_NUM_THREADS", "1")
         proc = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
             timeout=timeout,
-            cwd=str(PROJECT_ROOT)
+            cwd=str(PROJECT_ROOT),
+            env=process_env,
         )
 
         stdout = proc.stdout.strip()
@@ -88,3 +127,6 @@ def predict_dynamic_video(video_path: str, timeout: int = 25) -> Dict[str, Any]:
             "confidence": 0.0,
             "top3": [],
         }
+
+    finally:
+        _INFERENCE_LOCK.release()
