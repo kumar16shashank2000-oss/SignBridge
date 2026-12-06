@@ -33,7 +33,7 @@ Learning Mode is displayed as planned future work and is not implemented. Static
 The sidebar in `src/app.py` provides four pages:
 
 1. **Static Sign Recognition** - browser webcam feed, hand landmarks, current static prediction, confidence/status, language selection, and a Speak Sign control.
-2. **Dynamic Word Recognition** - choose a bundled demonstration clip or upload a video, request inference, view the predicted label and confidence, inspect the top three results, and play available recorded audio.
+2. **Dynamic Word Recognition** - choose an available demonstration clip or upload a video, preview it, request inference where the local runtime is available, view the prediction and top three results, and play available recorded audio.
 3. **Sign Guide** - supported static classes and examples of dynamic classes.
 4. **About the Project** - a summary of the system architecture and scope.
 
@@ -63,7 +63,7 @@ The dynamic page accepts `.mp4`, `.mov`, and `.avi` uploads. For browser playbac
 
 ### Dynamic video recognition
 
-1. The user selects one of the bundled clips in `external/isl_dynamic/Sample Videos/` or uploads a video on the Dynamic Word Recognition page.
+1. The user selects a tracked demo from `data/dynamic_samples/`, any additional local clips in `external/isl_dynamic/Sample Videos/`, or uploads a video on the Dynamic Word Recognition page.
 2. The user selects **Recognize Dynamic Sign**. The app passes the clip path to `predict_dynamic_video()` in `src/models/dynamic_client.py`.
 3. The client launches `src/models/dynamic_infer_bridge.py` using the exact interpreter path `.venv_dynamic_test\\Scripts\\python.exe` and enforces a 25-second timeout by default.
 4. The bridge decodes the clip, samples 16 frames uniformly across it (or pads a short clip by repeating its final frame), converts frames to RGB, resizes them to 224 x 224, and forms a float32 input array.
@@ -142,7 +142,7 @@ If `.venv` is already activated, `streamlit run src/app.py` is equivalent.
 
 Python statements belong in Python, not after the Streamlit command. For example, inspect the interpreter separately with `python -c "import sys; print(sys.version)"`. Do not append `import sys` to `streamlit run src/app.py`.
 
-Allow browser camera access when prompted to use Static Sign Recognition. Local Dynamic Word Recognition uses the separate `.venv_dynamic_test` Windows environment and the sample videos in the nested `external/isl_dynamic/` repository.
+Allow browser camera access when prompted to use Static Sign Recognition. Local Dynamic Word Recognition uses the separate `.venv_dynamic_test` Windows environment. Seven curated demo clips are tracked in `data/dynamic_samples/`; a full local sample collection can also be loaded from `external/isl_dynamic/Sample Videos/` when present.
 
 ## Streamlit Community Cloud static preview
 
@@ -162,9 +162,9 @@ In the app's Community Cloud **Secrets** settings, add this top-level mode setti
 SIGNBRIDGE_CLOUD_STATIC_PREVIEW = "true"
 ```
 
-This is a non-secret mode flag; the app needs no API keys or other credentials. Streamlit exposes top-level Cloud settings as environment variables, which the app reads to keep Dynamic Word Recognition visible but unavailable in the hosted preview. If the flag is absent or false, normal local behavior remains enabled, including the Windows dynamic inference path. Do not commit `.streamlit/secrets.toml`; it remains ignored by Git.
+This is a non-secret mode flag; the app needs no API keys or other credentials. Streamlit exposes top-level Cloud settings as environment variables. In hosted preview mode, Dynamic Word Recognition keeps its sample selector, uploads, and video preview available, while model inference remains unavailable because it uses the local Windows runtime. If the flag is absent or false, normal local behavior remains enabled, including dynamic inference. Do not commit `.streamlit/secrets.toml`; it remains ignored by Git.
 
-The hosted preview uses browser WebRTC for static recognition and includes a STUN server setting. Visitors need to grant browser camera permission over HTTPS. Remote webcam access has not been verified; restrictive networks may require TURN configuration later. Dynamic inference and bundled sample videos are not available in the hosted preview. See the [Community Cloud deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy) and [secrets guidance](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management) when preparing the hosted app.
+The hosted preview uses browser WebRTC for static recognition and includes a STUN server setting. Visitors need to grant browser camera permission over HTTPS. Remote webcam access has not been verified; restrictive networks may require TURN configuration later. Dynamic video preview uses the tracked clips in `data/dynamic_samples/`; model inference remains local-only. See the [Community Cloud deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy) and [secrets guidance](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management) when preparing the hosted app.
 
 ## How to use
 

@@ -25,6 +25,21 @@ STATIC_PREVIEW_MODE = os.getenv("SIGNBRIDGE_CLOUD_STATIC_PREVIEW", "").strip().l
 }
 
 
+def _dynamic_sample_video_paths(project_root: Path) -> dict[str, Path]:
+    """Find tracked Cloud demos first, then any full local sample collection."""
+    sample_directories = [project_root / "data" / "dynamic_samples"]
+    if not STATIC_PREVIEW_MODE:
+        sample_directories.append(project_root / "external" / "isl_dynamic" / "Sample Videos")
+    sample_paths: dict[str, Path] = {}
+    for sample_directory in sample_directories:
+        if not sample_directory.is_dir():
+            continue
+        for video_path in sorted(sample_directory.glob("*.mp4")):
+            if video_path.is_file():
+                sample_paths.setdefault(video_path.stem, video_path)
+    return sample_paths
+
+
 def _is_browser_ready_video(video_path: Path) -> bool:
     """Return whether a video is a readable H.264 MP4 with browser-friendly pixels."""
     try:
@@ -107,10 +122,9 @@ def _show_browser_video(source_path: Path) -> None:
     """Display a video, reporting conversion failures without stopping the app."""
     try:
         playback_path = _browser_video_path(source_path)
+        st.video(playback_path, format="video/mp4", alt="Preview of the selected sign language video")
     except Exception as error:
         st.error(f"Could not prepare this video for playback: {error}")
-        return
-    st.video(playback_path, format="video/mp4", alt="Preview of the selected sign language video")
 
 
 def _dynamic_audio_path(label: str, selected_language: str) -> Path | None:
@@ -285,7 +299,7 @@ with st.sidebar:
     st.markdown("**System Architecture**")
     st.markdown("<span class='status-dot'></span> **Static**: MLP Neural Network (A–E, 0–9)", unsafe_allow_html=True)
     if STATIC_PREVIEW_MODE:
-        st.markdown("**Dynamic**: unavailable in hosted preview")
+        st.markdown("**Dynamic**: sample playback; inference is local only")
     else:
         st.markdown("<span class='status-dot'></span> **Dynamic**: MobileNetV2 + Bi-GRU (61 Words)", unsafe_allow_html=True)
     st.markdown("<span class='status-dot'></span> **Voice**: Web Speech API (EN / HI)", unsafe_allow_html=True)
@@ -294,8 +308,8 @@ with st.sidebar:
 st.markdown("<div class='brand-kicker'>Computer vision · Machine learning · Accessibility</div>", unsafe_allow_html=True)
 st.markdown("<div class='hero-title'>Real-Time Sign Language<br>Communication and Learning Assistant</div>", unsafe_allow_html=True)
 hero_copy = (
-    "Hosted static-recognition preview for fingerspelling, with multilingual voice output. "
-    "Dynamic Word Recognition remains available in the local development version."
+    "Hosted preview for static fingerspelling and dynamic video playback, with multilingual voice output. "
+    "Dynamic model inference remains available in the local development version."
     if STATIC_PREVIEW_MODE
     else "An assistive multimodal prototype combining static fingerspelling landmark recognition and dynamic sequence action recognition with multilingual voice output."
 )
@@ -396,67 +410,91 @@ if page == "Static Sign Recognition":
     st.write("")
     st.markdown("<div class='soft-panel'><div class='section-title'>🎓 Learning Mode</div><p style='color:#60736c;margin-bottom:.3rem'>Practice Mode with target sign guidance is planned future scope.</p></div>", unsafe_allow_html=True)
 
-elif page == "Dynamic Word Recognition" and STATIC_PREVIEW_MODE:
-    st.markdown("<div class='section-title'>Dynamic ISL Word Recognition</div>", unsafe_allow_html=True)
-    st.info(
-        "Dynamic Word Recognition is unavailable in this hosted Static Recognition Preview. "
-        "It remains available in the local Windows development version with its separate inference environment."
-    )
-
 elif page == "Dynamic Word Recognition":
     st.markdown("<div class='section-title'>Dynamic ISL Word Recognition</div>", unsafe_allow_html=True)
-    st.caption("Recognize dynamic words and conversational phrases using the pretrained MobileNetV2 + Bi-GRU deep learning model (16 temporal frames).")
+    if STATIC_PREVIEW_MODE:
+        st.info(
+            "Sample and uploaded videos can be previewed here. Dynamic model inference runs in the local "
+            "Windows development environment and is unavailable in this hosted preview."
+        )
+    else:
+        st.caption("Recognize dynamic words and conversational phrases using the pretrained MobileNetV2 + Bi-GRU deep learning model (16 temporal frames).")
 
     dyn_left, dyn_right = st.columns([1.2, 1], gap="large")
 
     project_root = Path(__file__).resolve().parents[1]
-    samples_dir = project_root / "external" / "isl_dynamic" / "Sample Videos"
-    sample_files = sorted([f.stem for f in samples_dir.glob("*.mp4")]) if samples_dir.exists() else []
+    sample_video_paths = _dynamic_sample_video_paths(project_root)
+    sample_files = list(sample_video_paths)
+    featured = ["Hello", "Thank you", "Bear", "Drink", "Come", "Cook", "Clean"]
+    available_featured = [name for name in featured if name in sample_video_paths]
+    remaining_samples = sorted(name for name in sample_files if name not in available_featured)
+    dropdown_options = available_featured + remaining_samples
 
     with dyn_left:
         input_type = st.radio(
             "Select Video Source",
             ["Sample Demonstration Videos", "Upload Custom Video"],
-            horizontal=True
+            horizontal=True,
+            key="dynamic_video_source",
         )
 
         selected_video_path = None
 
         if input_type == "Sample Demonstration Videos":
-            # Priority high-confidence demonstration clips
-            featured = ["Hello", "Thank you", "Bear", "Drink", "Come", "Cook", "Clean"]
-            available_featured = [s for s in featured if s in sample_files]
-            remaining = [s for s in sample_files if s not in available_featured]
-            dropdown_options = available_featured + remaining
-
-            selected_sample = st.selectbox(
-                "Choose an ISL gesture video clip:",
-                dropdown_options,
-                index=0 if dropdown_options else None
-            )
-            if selected_sample:
-                selected_video_path = samples_dir / f"{selected_sample}.mp4"
-                if selected_video_path.exists():
+            if dropdown_options:
+                selected_sample = st.selectbox(
+                    "Choose an ISL gesture video clip:",
+                    dropdown_options,
+                    index=0,
+                    key="dynamic_sample_video",
+                )
+                selected_video_path = sample_video_paths[selected_sample]
+                if selected_video_path.is_file():
                     _show_browser_video(selected_video_path)
+                else:
+                    st.error(f"The selected sample video is missing: {selected_video_path.name}")
+                    selected_video_path = None
+            else:
+                st.warning("No sample videos are available in this installation. Upload a video to preview it.")
         else:
             uploaded_file = st.file_uploader(
                 "Upload a gesture video clip (.mp4, .mov, .avi):",
-                type=["mp4", "mov", "avi"]
+                type=["mp4", "mov", "avi"],
+                key="dynamic_video_upload",
             )
             if uploaded_file is not None:
-                temp_dir = project_root / "dataset" / "temp"
-                temp_dir.mkdir(parents=True, exist_ok=True)
-                temp_path = temp_dir / uploaded_file.name
-                with open(temp_path, "wb") as f:
-                    f.write(uploaded_file.getbuffer())
-                selected_video_path = temp_path
-                _show_browser_video(temp_path)
+                uploaded_data = uploaded_file.getvalue()
+                upload_suffix = Path(uploaded_file.name).suffix.lower()
+                if upload_suffix not in {".mp4", ".mov", ".avi"}:
+                    st.error("Please upload an MP4, MOV, or AVI video.")
+                else:
+                    upload_dir = project_root / "dataset" / "temp" / "uploads"
+                    upload_path = upload_dir / f"{hashlib.sha256(uploaded_data).hexdigest()}{upload_suffix}"
+                    try:
+                        upload_dir.mkdir(parents=True, exist_ok=True)
+                        if not upload_path.is_file():
+                            upload_path.write_bytes(uploaded_data)
+                    except OSError as error:
+                        st.error(f"Could not store the uploaded video for processing: {error}")
+                    else:
+                        selected_video_path = upload_path
+                        _show_browser_video(upload_path)
 
         st.write("")
 
     with dyn_right:
         prediction_slot = st.empty()
-        analyze_btn = st.button("🚀 Recognize Dynamic Sign", type="primary", width="stretch")
+        analyze_btn = st.button(
+            "🚀 Recognize Dynamic Sign",
+            type="primary",
+            width="stretch",
+            disabled=STATIC_PREVIEW_MODE or selected_video_path is None,
+            help=(
+                "Dynamic inference uses the separate local Windows environment."
+                if STATIC_PREVIEW_MODE
+                else "Select or upload a video first."
+            ),
+        )
         speak_slot = st.empty()
 
     # Run inference and store results in session state so they persist
@@ -470,7 +508,10 @@ elif page == "Dynamic Word Recognition":
 
     with dyn_right:
         res = st.session_state.get("dyn_result")
-        if res and res.get("success"):
+        if STATIC_PREVIEW_MODE:
+            with prediction_slot.container():
+                st.info("Dynamic inference is unavailable in this hosted preview; the selected video remains available above.")
+        elif res and res.get("success"):
             raw_pred = res.get("predicted_sign", "Unknown")
             confidence = float(res.get("confidence", 0.0))
             top3 = res.get("top3", [])
@@ -531,7 +572,7 @@ elif page == "Dynamic Word Recognition":
                 <div class='soft-panel'>
                     <div class='section-title'>How Dynamic ISL Recognition Works</div>
                     <ol>
-                        <li><b>Input Video</b>: Select any of the 61 included ISL gesture demonstration clips or upload a video.</li>
+                        <li><b>Input Video</b>: Select an available demonstration clip or upload a video.</li>
                         <li><b>Uniform Sampling</b>: Exactly 16 uniform frames are extracted and resized to 224×224 RGB.</li>
                         <li><b>Deep Learning Inference</b>: A frozen MobileNetV2 CNN extracts spatial embeddings per frame, followed by a 2-layer Bidirectional GRU that evaluates the motion sequence.</li>
                         <li><b>Multilingual Speech</b>: Switch between English and Hindi in the sidebar and click <b>🔊 Speak Word</b>.</li>
