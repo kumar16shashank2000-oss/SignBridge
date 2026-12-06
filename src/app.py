@@ -14,7 +14,6 @@ import av
 import streamlit as st
 from streamlit_webrtc import VideoProcessorBase, webrtc_streamer
 
-from src.video_processor import SignVideoProcessor
 from src.data.translations import translate_sign, get_spoken_text
 from src.utils.tts_helper import speak_text
 
@@ -182,6 +181,9 @@ class BrowserVideoProcessor(VideoProcessorBase):
     """Connect browser video frames to the existing sign-recognition pipeline."""
 
     def __init__(self):
+        # Load OpenCV and the static model only when webcam recognition starts.
+        from src.video_processor import SignVideoProcessor
+
         self.processor = SignVideoProcessor()
         # Keep the latest prediction on this WebRTC processor instance.
         self.prediction_lock = threading.Lock()
