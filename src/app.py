@@ -14,12 +14,13 @@ import threading
 from pathlib import Path
 import av
 import streamlit as st
+from streamlit.logger import get_logger
 from streamlit_webrtc import VideoProcessorBase, webrtc_streamer
 
 from src.data.translations import translate_sign, get_spoken_text
 from src.utils.tts_helper import speak_text
 
-logger = logging.getLogger("signbridge")
+logger = get_logger("signbridge")
 
 
 def _cloud_setting(name: str) -> str:

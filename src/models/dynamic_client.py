@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Dict, Any, Optional
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("signbridge")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 BRIDGE_SCRIPT = PROJECT_ROOT / "src" / "models" / "dynamic_infer_bridge.py"
 WINDOWS_DYNAMIC_PYTHON = PROJECT_ROOT / ".venv_dynamic_test" / "Scripts" / "python.exe"
